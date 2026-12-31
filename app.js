@@ -2,11 +2,11 @@
 // ---------- easy things to change ----------
 const APPS = ['Instagram', 'TikTok'];      // buttons shown after unlocking (also change the "Nag Unlock" shortcut)
 const UNLOCK_SHORTCUT = 'Nag Unlock';      // must match the shortcut's name exactly
-const MIN_TASK_MINUTES = 5;                // stops "breathe, 1 min" cheating
-const EARLY_DONE = 0.5;                    // Done works after this much of the task time
-const OVERRIDE_WAIT = 45;                  // seconds
-const OVERRIDE_EXTRA = 30;                 // extra seconds per override already used today
-const HOLD_SECONDS = 10;
+const MIN_TASK_MINUTES = 1;                // task times are only estimates
+const CHASE_TAPS = 11;                     // taps on the runaway button
+const FLASHES = 4;                         // color 1, color 2, this many times
+const FLASH_MS = 400;                      // keep at 400 or more: fast flashing can trigger seizures
+const FLASH_COLORS = { pink: ['#FF3EA5', '#7B2FF7'], wine: ['#5A0A14', '#D4A62A'], navy: ['#132A57', '#B3132B'], mono: ['#000', '#fff'] };
 
 // ---------- saved data (lives only on this phone) ----------
 const KEY = 'nag-v1';
@@ -120,7 +120,6 @@ function show(html, tabs = true) {
 }
 function render() {
   if (override) return renderOverride();
-  if (activeTask()) return renderDoing();
   ({ home: renderHome, list: renderList, stats: renderStats, settings: renderSettings, setup: renderSetup })[screen]();
 }
 function go(name) { screen = name; render(); scrollTo(0, 0); }
@@ -146,7 +145,7 @@ function renderHome() {
   show(`<h1>${esc(nag || (nag = pick(NAGS[S.settings.level][tier()])))}</h1>
     <div class="card">${todo().map(row).join('')}</div>
     <p class="light">Finish ${n} ${n === 1 ? 'thing' : 'things'} to unlock ${S.settings.scroll} min</p>
-    <button class="big" data-start="${todo()[0].id}">FINE, I'LL DO ONE</button>
+    <p class="light note">Go do one, then tap it to check it off.</p>
     <button class="quiet tiny" data-act="override">let me in anyway</button>`);
 }
 
@@ -158,21 +157,6 @@ function renderPass() {
   const tick = () => {
     if (!hasPass()) { nag = ''; return go('home'); }
     $('#left').textContent = clock((S.passUntil - Date.now()) / 1000);
-  };
-  timer = setInterval(tick, 500); tick();
-}
-
-function renderDoing() {
-  const t = activeTask(), total = t.mins * 60, C = 2 * Math.PI * 50;
-  show(`<h1>${esc(t.name)}</h1>
-    <div class="ring"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50"/><circle class="fill" cx="60" cy="60" r="50" stroke-dasharray="${C}"/></svg><span id="left"></span></div>
-    <p class="light" id="msg" role="status">Phone down. I'll keep the time.</p>
-    <button class="big" data-act="done"><span class="bubble"></span> Check it off</button>
-    <button class="quiet" data-act="giveup">Give up</button>`, false);
-  const tick = () => {
-    const gone = (Date.now() - S.active.start) / 1000, left = Math.max(0, total - gone);
-    $('#left').textContent = left ? clock(left) : 'Time!';
-    $('.fill').style.strokeDashoffset = C * Math.min(1, gone / total);
   };
   timer = setInterval(tick, 500); tick();
 }
@@ -237,7 +221,7 @@ function renderSetup() {
 
 // ---------- the override gauntlet ----------
 function endOverride() { override = null; nag = ''; go('home'); }
-const phrase = () => `I am choosing scrolling over ${override.task}`;
+const phrase = () => 'I am choosing to doom scroll instead of doing anything productive';
 const plain = s => s.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim();
 
 function renderOverride() {
@@ -245,31 +229,32 @@ function renderOverride() {
   const yes = t => `<button class="quiet" data-act="next">${t}</button>`;
   const list = todo(), shortest = list.reduce((a, b) => (b.mins < a.mins ? b : a), list[0]);
   const steps = [
-    () => show(`<h1>Are you sure?</h1>${no}${yes('yes')}`, false),
-    () => show(`<h1>Are you SURE sure?</h1>${yes('yes, still')}${no}`, false),
-    () => show(`<h1>Look at them. Look at what you're leaving.</h1>
-      <div class="card">${list.map(row).join('')}</div>
-      <p class="light">"${esc(shortest.name)}" would take ${shortest.mins} minutes.</p>${no}${yes("I've seen them. Continue.")}`, false),
-    () => show(`<h1>Then say it.</h1><div class="card"><p>Type this. No pasting.</p><p class="phrase">${esc(phrase())}</p>
+    () => {
+      const n = override.taps || 0;
+      // alternate left and right so the button always jumps across
+      const x = n % 2 ? 55 + Math.random() * 45 : Math.random() * 45, y = n ? Math.random() * 100 : 50;
+      show(`<h1>Catch me first.</h1><p class="light">${CHASE_TAPS - n} to go</p>
+        <div style="position:relative;height:45vh;min-height:240px"><button class="big" data-act="chase" style="position:absolute;width:45%;margin:0;left:${x * .55}%;top:${y * .75}%">Let me in</button></div>
+        ${no}`, false);
+    },
+    () => show(`<h1>Now say it.</h1><div class="card"><p>Type this. No pasting.</p><p class="phrase">${esc(phrase())}</p>
       <input type="text" id="confess" aria-label="Type the sentence" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
       <button class="big" data-act="next" id="confessed" disabled>I said it</button></div>
       <button class="quiet" data-act="nevermind">Never mind, I'll do a task</button>`, false),
     () => {
-      const total = OVERRIDE_WAIT + OVERRIDE_EXTRA * S.cavesToday, start = Date.now();
-      show(`<h1 id="waitnag" role="status"></h1><div class="ring"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50"/></svg><span id="left"></span></div>
-        <p class="light">Leave and the timer starts over.</p>${no}`, false);
-      let last = -1;
+      document.activeElement.blur();
+      show('<div id="flash" style="position:fixed;inset:0;z-index:9"></div>', false);
+      const colors = FLASH_COLORS[S.settings.theme] || FLASH_COLORS.pink;
+      let i = 0;
       const tick = () => {
-        const gone = (Date.now() - start) / 1000;
-        if (gone >= total) { override.step++; return renderOverride(); }
-        $('#left').textContent = clock(Math.ceil(total - gone));
-        const i = Math.floor(gone / 8);
-        if (i !== last) { last = i; const line = fill(WAIT_NAGS[i % WAIT_NAGS.length]); $('#waitnag').textContent = line; say(line); shake(); }
+        if (i < FLASHES * 2) { $('#flash').style.background = colors[i++ % 2]; return; }
+        clearInterval(timer);
+        S.stats.caves++; S.cavesToday++;
+        S.passUntil = Date.now() + halfTime() * 60000; save();
+        override = null; screen = 'home'; render();
       };
-      timer = setInterval(tick, 250); tick();
+      timer = setInterval(tick, FLASH_MS); tick();
     },
-    () => show(`<h1>Last chance.</h1><p class="light">Hold for ${HOLD_SECONDS} seconds. You'll get ${halfTime()} minutes, not ${S.settings.scroll}.</p>
-      ${no}<button class="big hold" id="hold"><i></i>Hold to give in</button>`, false),
   ];
   steps[override.step]();
 }
@@ -295,18 +280,11 @@ function stopHold() {
 }
 
 // ---------- actions ----------
-function start(id) {
+function finish(id) {
+  const t = S.tasks.find(x => x.id === id);
+  if (!confirm(`Did you really do "${t.name}"?`)) return;
   override = null;
-  S.active = { id, start: Date.now() }; save(); render(); scrollTo(0, 0);
-}
-function finish() {
-  const t = activeTask(), took = (Date.now() - S.active.start) / 60000;
-  if (took < t.mins * EARLY_DONE) {
-    const line = pick(TOO_EARLY, { est: t.mins, took: Math.floor(took) });
-    $('#msg').textContent = line; say(line); shake();
-    return;
-  }
-  t.doneOn = today(); S.active = null; S.progress++;
+  t.doneOn = today(); S.progress++;
   S.stats.done++; S.stats.mins += t.mins;
   if (S.stats.lastDone !== today()) {
     S.stats.streak = S.stats.lastDone === yesterday() ? S.stats.streak + 1 : 1;
@@ -336,7 +314,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   const d = b.dataset;
   if (d.go) return go(d.go);
-  if (d.start) return start(d.start);
+  if (d.start) return finish(d.start);
   if (d.mins) {
     const name = $('#name').value, daily = $('#daily').checked;
     draftMins = d.mins === 'custom' ? 20 : Number(d.mins); renderList();
@@ -361,10 +339,13 @@ document.addEventListener('click', e => {
   if (d.act === 'copy') {
     navigator.clipboard.writeText($('#addr').textContent).then(() => { b.textContent = 'Copied!'; }, () => { b.textContent = 'Press and hold the address to copy'; });
   }
-  if (d.act === 'done') finish();
-  if (d.act === 'giveup') { const line = pick(GAVE_UP, { task: activeTask().name }); S.active = null; save(); nag = line; go('home'); say(line); shake(); }
-  if (d.act === 'override') { override = { step: 0, task: taskName() }; say('Are you sure?'); render(); shake(); }
-  if (d.act === 'next') { override.step++; render(); shake(); }
+  if (d.act === 'override') { override = { step: 0, task: taskName() }; say('Catch me first.'); render(); shake(); }
+  if (d.act === 'next') { override.step++; render(); }
+  if (d.act === 'chase') {
+    override.taps = (override.taps || 0) + 1;
+    if (override.taps >= CHASE_TAPS) override.step++;
+    render();
+  }
   if (d.act === 'nevermind') endOverride();
 });
 document.addEventListener('submit', e => {
@@ -408,7 +389,7 @@ document.addEventListener('pointercancel', drop);
 // ---------- opening the app ----------
 function arrive() {
   newDay();
-  if (S.active && !activeTask()) S.active = null;
+  S.active = null;                          // tasks are no longer timed
   // Each open without scroll time makes the nagging worse (at most once every 20 seconds).
   if (!hasPass() && !S.active && S.tasks.length && Date.now() - S.lastVisit > 20000) {
     S.visits++; S.lastVisit = Date.now(); nag = ''; screen = 'home';
