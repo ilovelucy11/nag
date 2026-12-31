@@ -3,7 +3,9 @@
 const APPS = ['Instagram', 'TikTok'];      // buttons shown after unlocking (also change the "Nag Unlock" shortcut)
 const UNLOCK_SHORTCUT = 'Nag Unlock';      // must match the shortcut's name exactly
 const MIN_TASK_MINUTES = 1;                // task times are only estimates
-const CHASE_TAPS = 11;                     // taps on the runaway button
+const MIN_TAPS = 11, MAX_TAPS = 111;       // runaway button: random number of taps
+const KINDS = { light: 'Light', productive: 'Productive', mega: 'Mega productive' };
+const HEADERS = [['Just do one'], ['You got it'], ['Brick city', true], ['I think I see your brain melting'], ['Lazy chud', true]]; // true = extra bold
 const FLASHES = 4;                         // color 1, color 2, this many times
 const FLASH_MS = 400;                      // keep at 400 or more: fast flashing can trigger seizures
 const FLASH_COLORS = { pink: ['#FF3EA5', '#7B2FF7'], wine: ['#5A0A14', '#D4A62A'], navy: ['#132A57', '#B3132B'], mono: ['#000', '#fff'] };
@@ -12,7 +14,7 @@ const FLASH_COLORS = { pink: ['#FF3EA5', '#7B2FF7'], wine: ['#5A0A14', '#D4A62A'
 const KEY = 'nag-v1';
 const fresh = () => ({
   tasks: [],                               // {id, name, mins, daily, doneOn}
-  settings: { need: 1, scroll: 10, level: 'mom', sound: true, theme: 'pink' },
+  settings: { need: 1, scroll: 10, level: 'mom', light: 10, productive: 15, mega: 30, sound: true, theme: 'pink' },
   pending: null,                           // easier settings waiting for tomorrow: {need?, scroll?, from}
   day: today(), visits: 0, cavesToday: 0,
   progress: 0,                             // tasks finished since the last unlock
@@ -20,9 +22,10 @@ const fresh = () => ({
   passUntil: 0,
   stats: { done: 0, mins: 0, caves: 0, streak: 0, lastDone: '' },
   lastNag: '', lastVisit: 0,
+  guided: false, guide: 0, earned: 0,
 });
 let S = load();
-let screen = 'home', nag = '', timer = null, override = null, draftMins = 15, setupAddr = 0;
+let loud = false, screen = 'home', nag = '', timer = null, override = null, draftMins = 15, setupAddr = 0;
 
 function dayOf(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function today() { return dayOf(new Date()); }
@@ -39,7 +42,7 @@ function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
 function newDay() {
   if (S.day === today()) return;
   S.day = today();
-  S.visits = 0; S.cavesToday = 0; S.progress = 0;
+  S.visits = 0; S.cavesToday = 0; S.progress = 0; S.earned = 0;
   S.tasks = S.tasks.filter(t => t.daily || !t.doneOn);
   S.tasks.forEach(t => { t.doneOn = ''; });
   if (S.pending && S.pending.from <= S.day) {
@@ -58,6 +61,12 @@ const needed = () => {                     // how many more tasks before scrolli
 };
 const canUnlock = () => S.tasks.length > 0 && needed() === 0;
 const hasPass = () => Date.now() < S.passUntil;
+const kindOf = t => (KINDS[t.kind] ? t.kind : 'light');
+const scrollMins = () => S.settings[Object.keys(KINDS)[S.earned || 0]];   // biggest task done wins
+const grouped = list => Object.entries(KINDS).map(([k, label]) => {
+  const g = list.filter(t => kindOf(t) === k);
+  return g.length ? `<h3>${label}</h3>` + g.map(row).join('') : '';
+}).join('');
 const taskName = () => (todo()[0] || { name: 'literally anything else' }).name;
 const activeTask = () => S.active && S.tasks.find(t => t.id === S.active.id);
 
@@ -119,6 +128,7 @@ function show(html, tabs = true) {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.go === screen));
 }
 function render() {
+  if (!S.guided) return renderSetup();     // first run
   if (override) return renderOverride();
   ({ home: renderHome, list: renderList, stats: renderStats, settings: renderSettings, setup: renderSetup })[screen]();
 }
@@ -133,18 +143,19 @@ function renderHome() {
     return show(`<h1>An empty list? Suspicious.</h1>
       <p class="light">Tell me what you're avoiding and I'll take it from there.</p>
       <button class="big" data-go="list">Add my to-dos</button>
-      <button class="quiet" data-go="setup">First time? Set up your iPhone</button>`);
+      <button class="quiet" data-step="0" data-redo="1">First time? Set up your iPhone</button>`);
   }
   if (canUnlock()) {
     return show(`<h1>${esc(todo().length ? 'You earned it' : 'Everything is DONE?!')}</h1>
-      <p class="light">${S.settings.scroll} minutes, starting when you tap. Where to?</p>
+      <p class="light">${scrollMins()} minutes, starting when you tap. Where to?</p>
       ${APPS.map(a => `<button class="big" data-unlock="${a}">${a}</button>`).join('')}
       <button class="quiet" data-go="list">Actually, I'll keep going</button>`);
   }
   const n = needed();
-  show(`<h1>${esc(nag || (nag = pick(NAGS[S.settings.level][tier()])))}</h1>
-    <div class="card">${todo().map(row).join('')}</div>
-    <p class="light">Finish ${n} ${n === 1 ? 'thing' : 'things'} to unlock ${S.settings.scroll} min</p>
+  if (!nag) { const i = Math.floor(Math.random() * HEADERS.length); nag = HEADERS[i][0]; loud = !!HEADERS[i][1]; }
+  show(`<h1 class="${loud ? 'loud' : ''}">${esc(nag)}</h1>
+    <div class="card">${grouped(todo())}</div>
+    <p class="light">Finish ${n} ${n === 1 ? 'thing' : 'things'} to unlock scrolling</p>
     <p class="light note">Go do one, then tap it to check it off.</p>
     <button class="quiet tiny" data-act="override">let me in anyway</button>`);
 }
@@ -162,18 +173,19 @@ function renderPass() {
 }
 
 function renderList() {
-  show(`<h1>My list</h1>
+  show(`<h1>New</h1>
     <form class="card" id="add">
       <input type="text" id="name" maxlength="60" placeholder="What do you need to do?" aria-label="Task name" autocomplete="off">
       <div class="chips">${[5, 10, 15, 30].map(m => `<button type="button" data-mins="${m}" class="${draftMins === m ? 'on' : ''}">${m} min</button>`).join('')}
         <button type="button" data-mins="custom" class="${[5, 10, 15, 30].includes(draftMins) ? '' : 'on'}">Custom</button></div>
       ${[5, 10, 15, 30].includes(draftMins) ? '' : `<input type="number" id="custom" inputmode="numeric" min="${MIN_TASK_MINUTES}" max="480" value="${draftMins}" aria-label="Minutes">`}
+      <select id="kind" aria-label="Task level">${Object.entries(KINDS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
       <label class="row"><span>Repeat every day</span><input type="checkbox" id="daily"></label>
       <button class="big">Add it</button>
     </form>
     ${S.tasks.length ? `<div class="card" id="tasks">${S.tasks.map(t => `<div class="task ${t.doneOn ? 'done' : ''}" data-id="${t.id}">
       <span class="icon handle" style="display:grid;place-items:center" aria-hidden="true">☰</span>
-      <span class="name">${esc(t.name)}${t.daily ? ' 🔁' : ''}</span><span class="mins">${t.mins} min</span>
+      <span class="name">${esc(t.name)}${t.daily ? ' 🔁' : ''}</span><span class="mins">${KINDS[kindOf(t)]}<br>${t.mins} min</span>
       <button class="icon" data-del="${t.id}" aria-label="Delete ${esc(t.name)}">✕</button></div>`).join('')}</div>
       <p class="light note">Drag ☰ to reorder. The top one gets nagged about first.</p>` : ''}`);
 }
@@ -189,34 +201,40 @@ function renderStats() {
 function renderSettings() {
   const s = S.settings, p = S.pending || {};
   const opts = (list, now) => list.map(([v, l]) => `<option value="${v}" ${String(v) === String(now) ? 'selected' : ''}>${l}</option>`).join('');
-  const custom = ![5, 10, 15].includes(s.scroll);
-  const waiting = [p.need !== undefined && `Tasks per unlock: ${p.need}`, p.scroll !== undefined && `Scroll time: ${p.scroll} min`].filter(Boolean);
+  const times = Object.entries(KINDS).map(([k, l]) => `<label class="row"><span>${l} scroll time</span><select data-set="${k}">${opts([...new Set([5, 10, 15, 30, 45, 60, s[k]])].sort((a, b) => a - b).map(m => [m, m + ' min']), s[k])}</select></label>`).join('');
+  const waiting = [p.need !== undefined && `Tasks per unlock: ${p.need}`, ...Object.entries(KINDS).map(([k, l]) => p[k] !== undefined && `${l}: ${p[k]} min`)].filter(Boolean);
   show(`<h1>Settings</h1><div class="card">
     <label class="row"><span>Colors</span><select data-set="theme">${opts([['pink', 'Pink and purple'], ['wine', 'Dark red and gold'], ['navy', 'Navy and red'], ['mono', 'Black and white']], s.theme)}</select></label>
     <label class="row"><span>Tasks per unlock</span><select data-set="need">${opts([[1, '1'], [2, '2'], [3, '3'], ['all', 'All of them']], s.need)}</select></label>
-    <label class="row"><span>Scroll time</span><select data-set="scroll">${opts([[5, '5 min'], [10, '10 min'], [15, '15 min'], ...(custom ? [[s.scroll, s.scroll + ' min']] : []), ['custom', 'Custom…']], s.scroll)}</select></label>
-    <label class="row"><span>Nag level</span><select data-set="level">${opts([['sweet', 'Sweet'], ['mom', 'Mom'], ['unhinged', 'Unhinged']], s.level)}</select></label>
+    ${times}
+    <label class="row"><span>Nag level</span><select data-set="level">${opts([['sweet', 'Lucy'], ['mom', 'Lucier'], ['unhinged', 'Luciest']], s.level)}</select></label>
     <label class="row"><span>Say it out loud</span><input type="checkbox" data-set="sound" ${s.sound ? 'checked' : ''}></label></div>
     ${waiting.length ? `<div class="card" role="status"><b>Starting tomorrow:</b> ${waiting.join(', ')}. Making it easier takes a day. Nice try.</div>` : ''}
-    <button class="big" data-go="setup">iPhone setup</button>`);
+    <button class="big" data-step="0" data-redo="1">iPhone setup</button>`);
 }
 
-function renderSetup() {
+function renderSetup() {                   // the setup guide, one step per screen
   const here = location.origin + location.pathname.replace(/index\.html$/, '');
   const bare = here.replace(/^https?:\/\//, '');
   const addr = ['webapp://' + bare, 'webapp://' + here, here];
-  show(`<h1>iPhone setup</h1>
-    <div class="card"><p>The full steps are in <b>SETUP.md</b>. This page has the address to copy and two tests.</p>
-      <h2>Address for "Nag Gate"</h2>
-      <p class="note">Try A first. If it doesn't open Nag, try B, then C.</p>
-      <div class="chips">${['A', 'B', 'C'].map((l, i) => `<button data-addr="${i}" class="${i === setupAddr ? 'on' : ''}">${l}</button>`).join('')}</div>
-      <code id="addr">${esc(addr[setupAddr])}</code>
-      ${setupAddr === 2 ? '<p class="note"><b>C opens in Safari.</b> Safari keeps its own separate list, so if you use C, always use Nag in Safari and not from the Home Screen icon.</p>' : ''}
-      <button class="big" data-act="copy">Copy address</button></div>
-    <div class="card"><h2>Test "Nag Unlock"</h2>
-      <p>This saves a pass that has already run out, then opens the app. If your automation is on, Nag should pop straight back up.</p>
-      ${APPS.map(a => `<button class="big" data-test="${a}">Test with ${a}</button>`).join('')}</div>
-    <button class="quiet" data-go="settings">Back</button>`);
+  const list = items => `<ol>${items.map(x => `<li>${x}</li>`).join('')}</ol>`;
+  const pages = [
+    ['Put Nag on your Home Screen', list(['Open this page in <b>Safari</b> on your iPhone.', 'Tap <b>Share</b>. If you don\'t see it, tap <b>⋯</b> first.', 'Tap <b>Add to Home Screen</b>, then <b>Add</b>.', 'Open Nag from the new icon and carry on there.'])],
+    ['Make "Nag Unlock"', list(['Open the <b>Shortcuts</b> app, tap <b>+</b>, and name it exactly <b>Nag Unlock</b>.', 'Add <b>Text</b>. Inside it, insert <b>Shortcut Input</b>.', 'Add <b>Save File</b>. Tap its arrow. Turn <b>Ask Where to Save</b> off. Folder: <b>Shortcuts</b>. Subpath: <b>nag.txt</b>. Turn <b>Overwrite If File Exists</b> on.', 'Add <b>If</b>: <b>Text</b> contains <b>TikTok</b>.', 'Under If, add <b>Open App</b> and pick TikTok. Under Otherwise, add <b>Open App</b> and pick Instagram.'])],
+    ['Test it', `<p>Tap the button and allow what it asks. Instagram should open. Then come back to Nag.</p><button class="big" data-test="Instagram">Test Nag Unlock</button>`],
+    ['Make "Nag Gate"', list(['Make another shortcut named exactly <b>Nag Gate</b>.', 'Add <b>Format Date</b>: Current Date, format <b>Custom</b>, typed exactly <b>yyyyMMddHHmm</b>.', 'Add <b>Get Numbers from Input</b> using Formatted Date. Rename the result <b>NOW</b>.', 'Add <b>Get File from Folder</b>: Shortcuts, path <b>nag.txt</b>. Turn <b>Error If Not Found</b> off.', 'Add <b>Get Numbers from Input</b> using the File. Rename the result <b>UNTIL</b>.', 'Add <b>If</b>: NOW <b>is less than</b> UNTIL. Leave If empty.', 'Under <b>Otherwise</b>, add <b>Open URLs</b> and paste the address below.'])
+      + `<code id="addr">${esc(addr[setupAddr])}</code><button class="big" data-act="copy">Copy address</button>
+      <p class="note">Press play in Shortcuts to test. If Nag doesn't open, try address B, then C. C opens in Safari, which keeps its own list.</p>
+      <div class="chips">${['A', 'B', 'C'].map((l, n) => `<button data-addr="${n}" class="${n === setupAddr ? 'on' : ''}">${l}</button>`).join('')}</div>`],
+    ['Turn on the automation', list(['Open <b>Nag Gate</b>, tap <b>Edit</b>, then <b>Automation</b>.', 'Choose <b>App</b>. Select Instagram and TikTok, with <b>Is Opened</b> ticked.', 'Choose <b>Run Immediately</b> if asked.', 'On older iPhones: use the <b>Automation</b> tab, tap <b>+</b>, and pick Nag Gate.'])],
+    ['Add the time\'s-up alarm', '<p>Optional, and not yet tested on a phone.</p>' + list(['Open <b>Nag Unlock</b>. Below Save File, add <b>Replace Text</b> and turn on <b>Regular Expression</b> in its options.', 'Find: <code>^(\\d{4})(\\d\\d)(\\d\\d)(\\d\\d)(\\d\\d).*</code>', 'Replace with: <code>$1-$2-$3 $4:$5</code>', 'Set its input to <b>Text</b>.', 'Add <b>Create Alarm</b> and use <b>Updated Text</b> as the time.', 'Add an automation to <b>Nag Gate</b>: <b>Alarm</b>, <b>Is Stopped</b>, <b>Any</b>.'])],
+    ['You\'re set', '<p>Add your to-dos, then try opening Instagram. Nag should take over.</p>'],
+  ];
+  const n = Math.min(S.guide || 0, pages.length - 1), last = n === pages.length - 1;
+  show(`<p class="light">Step ${n + 1} of ${pages.length}</p><h1>${pages[n][0]}</h1><div class="card">${pages[n][1]}</div>
+    <button class="big" data-step="${last ? 'end' : n + 1}">${last ? 'Add my to-dos' : 'Next'}</button>
+    ${n ? `<button class="quiet" data-step="${n - 1}">Back</button>` : ''}
+    ${last ? '' : '<button class="quiet tiny" data-step="end">Skip setup</button>'}`, false);
 }
 
 // ---------- the override gauntlet ----------
@@ -231,9 +249,10 @@ function renderOverride() {
   const steps = [
     () => {
       const n = override.taps || 0;
+      override.goal = override.goal || MIN_TAPS + Math.floor(Math.random() * (MAX_TAPS - MIN_TAPS + 1));
       // alternate left and right so the button always jumps across
       const x = n % 2 ? 55 + Math.random() * 45 : Math.random() * 45, y = n ? Math.random() * 100 : 50;
-      show(`<h1>Catch me first.</h1><p class="light">${CHASE_TAPS - n} to go</p>
+      show(`<h1>Catch me first.</h1>
         <div style="position:relative;height:45vh;min-height:240px"><button class="big" data-act="chase" style="position:absolute;width:45%;margin:0;left:${x * .55}%;top:${y * .75}%">Let me in</button></div>
         ${no}`, false);
     },
@@ -258,7 +277,7 @@ function renderOverride() {
   ];
   steps[override.step]();
 }
-const halfTime = () => Math.max(1, Math.floor(S.settings.scroll / 2));
+const halfTime = () => Math.max(1, Math.floor(S.settings.light / 2));
 
 function startHold(el) {
   const start = Date.now(), bar = el.querySelector('i');
@@ -284,7 +303,7 @@ function finish(id) {
   const t = S.tasks.find(x => x.id === id);
   if (!confirm(`Did you really do "${t.name}"?`)) return;
   override = null;
-  t.doneOn = today(); S.progress++;
+  t.doneOn = today(); S.progress++; S.earned = Math.max(S.earned || 0, Object.keys(KINDS).indexOf(kindOf(t)));
   S.stats.done++; S.stats.mins += t.mins;
   if (S.stats.lastDone !== today()) {
     S.stats.streak = S.stats.lastDone === yesterday() ? S.stats.streak + 1 : 1;
@@ -298,10 +317,9 @@ function setSetting(k, v) {
   const s = S.settings;
   if (k === 'theme') { s.theme = v; save(); paint(); return render(); }
   if (k === 'level' || k === 'sound') { s[k] = v; if (k === 'level') nag = ''; save(); return render(); }
-  if (k === 'scroll' && v === 'custom') v = prompt('How many minutes of scrolling? (1 to 60)');
   if (v !== 'all') { v = Math.round(Number(v)); if (!(v >= 1 && v <= 60)) return render(); }
   const size = x => (x === 'all' ? Infinity : x);
-  const easier = k === 'need' ? size(v) < size(s.need) : v > s.scroll;
+  const easier = k === 'need' ? size(v) < size(s.need) : v > s[k];
   if (S.pending) { delete S.pending[k]; if (Object.keys(S.pending).length === 1) S.pending = null; }
   if (easier) {
     const d = new Date(); d.setDate(d.getDate() + 1);
@@ -313,12 +331,17 @@ function setSetting(k, v) {
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   const d = b.dataset;
+  if (d.step) {
+    if (d.redo) S.guided = false;
+    if (d.step === 'end') { S.guided = true; S.guide = 0; save(); return go('list'); }
+    S.guide = Number(d.step); save(); render(); scrollTo(0, 0); return;
+  }
   if (d.go) return go(d.go);
   if (d.start) return finish(d.start);
   if (d.mins) {
-    const name = $('#name').value, daily = $('#daily').checked;
+    const kind = $('#kind').value, name = $('#name').value, daily = $('#daily').checked;
     draftMins = d.mins === 'custom' ? 20 : Number(d.mins); renderList();
-    $('#name').value = name; $('#daily').checked = daily;
+    $('#name').value = name; $('#daily').checked = daily; $('#kind').value = kind;
     return;
   }
   if (d.del) {
@@ -327,11 +350,11 @@ document.addEventListener('click', e => {
     S.tasks = S.tasks.filter(t => t.id !== d.del); nag = ''; save(); return render();
   }
   if (d.unlock) {
-    S.passUntil = Date.now() + S.settings.scroll * 60000; S.progress = 0; save(); boom(); render();
+    S.passUntil = Date.now() + scrollMins() * 60000; S.progress = 0; S.earned = 0; save(); boom(); render();
     location.href = unlockUrl(d.unlock); return;
   }
   if (d.open) { location.href = unlockUrl(d.open); return; }
-  if (d.addr) { setupAddr = Number(d.addr); return renderSetup(); }
+  if (d.addr) { setupAddr = Number(d.addr); return render(); }
   if (d.test) {
     location.href = 'shortcuts://run-shortcut?name=' + encodeURIComponent(UNLOCK_SHORTCUT) + '&input=text&text=' + encodeURIComponent('200001010000 ' + d.test);
     return;
@@ -343,7 +366,7 @@ document.addEventListener('click', e => {
   if (d.act === 'next') { override.step++; render(); }
   if (d.act === 'chase') {
     override.taps = (override.taps || 0) + 1;
-    if (override.taps >= CHASE_TAPS) override.step++;
+    if (override.taps >= override.goal) override.step++;
     render();
   }
   if (d.act === 'nevermind') endOverride();
@@ -352,7 +375,7 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   const name = $('#name').value.trim(); if (!name) return $('#name').focus();
   const mins = Math.min(480, Math.max(MIN_TASK_MINUTES, Math.round(Number(($('#custom') || { value: draftMins }).value)) || 15));
-  S.tasks.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, mins, daily: $('#daily').checked, doneOn: '' });
+  S.tasks.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, mins, kind: $('#kind').value, daily: $('#daily').checked, doneOn: '' });
   nag = ''; draftMins = 15; save(); render();
 });
 document.addEventListener('change', e => {
