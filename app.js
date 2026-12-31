@@ -4,7 +4,10 @@ const APPS = ['Instagram', 'TikTok'];      // buttons shown after unlocking (als
 const UNLOCK_SHORTCUT = 'Nag Unlock';      // must match the shortcut's name exactly
 const MIN_TASK_MINUTES = 1;                // task times are only estimates
 const MIN_TAPS = 11, MAX_TAPS = 111;       // runaway button: random number of taps
-const KINDS = { light: 'Light', productive: 'Productive', mega: 'Mega productive' };
+const KINDS = { light: 'Light', productive: 'Productive', mega: 'Mega productive', fun: 'Fun !' };
+const LEVELS = { sweet: { max: 25 }, mom: { max: 65, flash: true }, unhinged: { max: 111, flash: true, audio: true } };  // Lucy, Lucier, Luciest
+const LAZY = ['Let me be lazy', 'Let me be ugly', 'Let me be dumb'];
+const CHEERS = { mega: ['Yay, go you', 'I was productive'], productive: ['😉', 'I did something'], light: ['As you should', 'Okay'], fun: ['As you should', 'Okay'] };
 const HEADERS = [['Just do one'], ['You got it'], ['Brick city', true], ['I think I see your brain melting'], ['Lazy chud', true]]; // true = extra bold
 const FLASHES = 4;                         // color 1, color 2, this many times
 const FLASH_MS = 400;                      // keep at 400 or more: fast flashing can trigger seizures
@@ -14,7 +17,7 @@ const FLASH_COLORS = { pink: ['#FF3EA5', '#7B2FF7'], wine: ['#5A0A14', '#D4A62A'
 const KEY = 'nag-v1';
 const fresh = () => ({
   tasks: [],                               // {id, name, mins, daily, doneOn}
-  settings: { need: 1, scroll: 10, level: 'mom', light: 10, productive: 15, mega: 30, sound: true, theme: 'pink' },
+  settings: { need: 1, scroll: 10, level: 'mom', light: 10, productive: 15, mega: 30, sound: true, fun: 30, funPts: 2, per: 5, tax1: 1, tax3: 5, tax4: 10, taxStep: 5, theme: 'pink' },
   pending: null,                           // easier settings waiting for tomorrow: {need?, scroll?, from}
   day: today(), visits: 0, cavesToday: 0,
   progress: 0,                             // tasks finished since the last unlock
@@ -22,7 +25,7 @@ const fresh = () => ({
   passUntil: 0,
   stats: { done: 0, mins: 0, caves: 0, streak: 0, lastDone: '' },
   lastNag: '', lastVisit: 0,
-  guided: false, guide: 0, earned: 0,
+  bank: 0, points: 0, rewards: [], guided: false, guide: 0, earned: 0,
 });
 let S = load();
 let loud = false, screen = 'home', nag = '', timer = null, override = null, draftMins = 15, setupAddr = 0;
@@ -54,7 +57,9 @@ function newDay() {
 }
 
 // ---------- rules ----------
-const todo = () => S.tasks.filter(t => !t.doneOn);
+const todo = () => S.tasks.filter(t => !t.doneOn && t.kind !== 'fun');
+const funTodo = () => S.tasks.filter(t => !t.doneOn && t.kind === 'fun');
+const lvl = () => (todo().length ? S.settings.level : 'sweet');
 const needed = () => {                     // how many more tasks before scrolling
   if (S.settings.need === 'all') return todo().length;
   return Math.min(Math.max(0, S.settings.need - S.progress), todo().length);
@@ -93,7 +98,7 @@ const tier = () => (S.visits >= 5 ? 2 : S.visits >= 3 ? 1 : 0);
 const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 
 function say(text) {
-  if (!S.settings.sound || !window.speechSynthesis) return;
+  if (!S.settings.sound || !LEVELS[lvl()].audio || !window.speechSynthesis) return;
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text.toLowerCase());
   u.rate = 1.1; u.pitch = 1.3;
@@ -130,46 +135,56 @@ function show(html, tabs = true) {
 function render() {
   if (!S.guided) return renderSetup();     // first run
   if (override) return renderOverride();
-  ({ home: renderHome, list: renderList, stats: renderStats, settings: renderSettings, setup: renderSetup })[screen]();
+  ({ home: renderHome, list: renderList, stats: renderStats, rewards: renderRewards, settings: renderSettings, setup: renderSetup })[screen]();
 }
 function go(name) { screen = name; render(); scrollTo(0, 0); }
 
 const row = t => `<button class="task ${t.doneOn ? 'done' : ''}" ${t.doneOn ? 'disabled' : `data-start="${t.id}"`}>
   <span class="bubble">${t.doneOn ? '✓' : ''}</span><span class="name">${esc(t.name)}</span><span class="mins">${t.mins} min</span></button>`;
 
+let offer = false;                          // shortcut buttons show once
 function renderHome() {
-  if (hasPass()) return renderPass();
-  if (!S.tasks.length) {
-    return show(`<h1>An empty list? Suspicious.</h1>
-      <p class="light">Tell me what you're avoiding and I'll take it from there.</p>
-      <button class="big" data-go="list">Add my to-dos</button>
-      <button class="quiet" data-step="0" data-redo="1">First time? Set up your iPhone</button>`);
+  const up = !hasPass() && S.passUntil && Date.now() - S.passUntil < 3600000;
+  const bank = `<div class="bank"><div><b id="left">0:00</b>timer</div><button data-use="show"><b>${S.bank} min</b>time bank</button></div>`;
+  const apps = offer && S.bank ? APPS.map(a => `<button class="big" data-use="${a}">${a} · ${S.bank} min</button>`).join('') : '';
+  const list = todo().length ? grouped(todo()) : funTodo().map(row).join('');
+  let title, sub = '';
+  if (!S.tasks.length) { title = 'You have things to do'; sub = 'What are you avoiding?'; }
+  else if (up || !todo().length) { title = 'Do something else'; sub = 'Be interesting'; }
+  else {
+    if (!nag) { const i = Math.floor(Math.random() * HEADERS.length); nag = HEADERS[i][0]; loud = !!HEADERS[i][1]; }
+    title = nag;
   }
-  if (canUnlock()) {
-    return show(`<h1>${esc(todo().length ? 'You earned it' : 'Everything is DONE?!')}</h1>
-      <p class="light">${scrollMins()} minutes, starting when you tap. Where to?</p>
-      ${APPS.map(a => `<button class="big" data-unlock="${a}">${a}</button>`).join('')}
-      <button class="quiet" data-go="list">Actually, I'll keep going</button>`);
-  }
-  const n = needed();
-  if (!nag) { const i = Math.floor(Math.random() * HEADERS.length); nag = HEADERS[i][0]; loud = !!HEADERS[i][1]; }
-  show(`<h1 class="${loud ? 'loud' : ''}">${esc(nag)}</h1>
-    <div class="card">${grouped(todo())}</div>
-    <p class="light">Finish ${n} ${n === 1 ? 'thing' : 'things'} to unlock scrolling</p>
-    <p class="light note">Go do one, then tap it to check it off.</p>
-    <button class="quiet tiny" data-act="override">let me in anyway</button>`);
+  show(`${bank}<h1 class="${loud && title === nag ? 'loud' : ''}">${esc(title)}</h1>${sub ? `<p class="light">${sub}</p>` : ''}${apps}
+    ${list ? `<div class="card">${list}</div>` : ''}
+    ${S.tasks.length ? '' : '<button class="big" data-go="list">Add my to-dos</button><button class="quiet" data-step="0" data-redo="1">Set up your iPhone</button>'}
+    ${todo().length || funTodo().length ? '<button class="quiet tiny" data-act="override">let me in anyway</button>' : ''}`);
+  const tick = () => { $('#left').textContent = clock(Math.max(0, S.passUntil - Date.now()) / 1000); };
+  timer = setInterval(tick, 500); tick();
 }
 
-function renderPass() {
-  show(`<h1 id="proud">You're free. For now.</h1>
-    <div class="ring"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50"/></svg><span id="left"></span></div>
-    <p class="light">I'll be back when this hits zero.</p>
-    ${APPS.map(a => `<button class="big" data-open="${a}">Open ${a}</button>`).join('')}`);
-  const tick = () => {
-    if (!hasPass()) { nag = ''; return go('home'); }
-    $('#left').textContent = clock((S.passUntil - Date.now()) / 1000);
-  };
-  timer = setInterval(tick, 500); tick();
+function renderRewards() {
+  show(`<h1 class="score">You have<br>${S.points}<br>points</h1><div class="card">
+    <table><tr><th>Cost</th><th>You need</th><th>Reward</th></tr>${S.rewards.map(r => `<tr><td>${r.cost}</td><td>${Math.max(0, r.cost - S.points)}</td>
+      <td>${esc(r.name)} ${S.points >= r.cost ? `<button data-buy="${r.id}">Get</button>` : ''}<button data-drop="${r.id}" aria-label="Delete">✕</button></td></tr>`).join('')}</table></div>
+    <div class="card"><input type="text" id="rname" placeholder="Reward, like ice cream" aria-label="Reward"><input type="number" id="rcost" min="1" placeholder="Cost in points" aria-label="Cost"><button class="big" data-addrw="1">Add reward</button></div>`);
+}
+
+function celebrate(kind, gained) {
+  const [text, button] = CHEERS[kind], d = document.createElement('div');
+  d.className = 'pop-up';
+  const bits = kind === 'mega' ? Array.from({ length: 70 }, (_, i) => `<i style="left:${Math.random() * 100}%;animation-delay:${Math.random() * .5}s;background:${['#FF3EA5', '#7B2FF7', '#D4A62A', '#B3132B', '#2E7DF6'][i % 5]}"></i>`).join('') : '';
+  d.innerHTML = `${bits}<div><h2>${text}</h2><button class="big">${button}</button></div>`;
+  d.querySelector('button').onclick = () => { d.remove(); offer = gained; screen = 'home'; render(); };
+  document.body.append(d);
+}
+
+function caved() {                          // points tax, then time goes in the bank
+  const n = todo().length, c = S.settings;
+  const tax = !n ? 0 : n === 1 ? c.tax1 : n <= 3 ? c.tax3 : c.tax4 + c.taxStep * (n - 4);
+  S.points = Math.max(0, S.points - tax);
+  S.stats.caves++; S.cavesToday++; S.bank += halfTime(); save();
+  override = null; offer = true; screen = 'home'; render();
 }
 
 function renderList() {
@@ -201,14 +216,15 @@ function renderStats() {
 function renderSettings() {
   const s = S.settings, p = S.pending || {};
   const opts = (list, now) => list.map(([v, l]) => `<option value="${v}" ${String(v) === String(now) ? 'selected' : ''}>${l}</option>`).join('');
-  const times = Object.entries(KINDS).map(([k, l]) => `<label class="row"><span>${l} scroll time</span><select data-set="${k}">${opts([...new Set([5, 10, 15, 30, 45, 60, s[k]])].sort((a, b) => a - b).map(m => [m, m + ' min']), s[k])}</select></label>`).join('');
+  const times = Object.entries(KINDS).filter(([k]) => k !== 'fun').map(([k, l]) => `<label class="row"><span>${l} scroll time</span><select data-set="${k}">${opts([...new Set([5, 10, 15, 30, 45, 60, s[k]])].sort((a, b) => a - b).map(m => [m, m + ' min']), s[k])}</select></label>`).join('');
   const waiting = [p.need !== undefined && `Tasks per unlock: ${p.need}`, ...Object.entries(KINDS).map(([k, l]) => p[k] !== undefined && `${l}: ${p[k]} min`)].filter(Boolean);
   show(`<h1>Settings</h1><div class="card">
     <label class="row"><span>Colors</span><select data-set="theme">${opts([['pink', 'Pink and purple'], ['wine', 'Dark red and gold'], ['navy', 'Navy and red'], ['mono', 'Black and white']], s.theme)}</select></label>
     <label class="row"><span>Tasks per unlock</span><select data-set="need">${opts([[1, '1'], [2, '2'], [3, '3'], ['all', 'All of them']], s.need)}</select></label>
     ${times}
     <label class="row"><span>Nag level</span><select data-set="level">${opts([['sweet', 'Lucy'], ['mom', 'Lucier'], ['unhinged', 'Luciest']], s.level)}</select></label>
-    <label class="row"><span>Say it out loud</span><input type="checkbox" data-set="sound" ${s.sound ? 'checked' : ''}></label></div>
+    <label class="row"><span>Say it out loud</span><input type="checkbox" data-set="sound" ${s.sound ? 'checked' : ''}></label>
+    ${[['fun', 'Fun scroll minutes'], ['funPts', 'Fun points'], ['per', 'Minutes per point'], ['tax1', 'Cave tax: 1 task'], ['tax3', 'Cave tax: 2 to 3'], ['tax4', 'Cave tax: 4 tasks'], ['taxStep', 'Extra per task after 4']].map(([k, l]) => `<label class="row"><span>${l}</span><input type="number" min="1" data-num="${k}" value="${s[k]}"></label>`).join('')}</div>
     ${waiting.length ? `<div class="card" role="status"><b>Starting tomorrow:</b> ${waiting.join(', ')}. Making it easier takes a day. Nice try.</div>` : ''}
     <button class="big" data-step="0" data-redo="1">iPhone setup</button>`);
 }
@@ -249,11 +265,11 @@ function renderOverride() {
   const steps = [
     () => {
       const n = override.taps || 0;
-      override.goal = override.goal || MIN_TAPS + Math.floor(Math.random() * (MAX_TAPS - MIN_TAPS + 1));
+      override.goal = override.goal || MIN_TAPS + Math.floor(Math.random() * (LEVELS[lvl()].max - MIN_TAPS + 1));
       // alternate left and right so the button always jumps across
       const x = n % 2 ? 55 + Math.random() * 45 : Math.random() * 45, y = n ? Math.random() * 100 : 50;
       show(`<h1>Catch me first.</h1>
-        <div style="position:relative;height:45vh;min-height:240px"><button class="big" data-act="chase" style="position:absolute;width:45%;margin:0;left:${x * .55}%;top:${y * .75}%">Let me in</button></div>
+        <div style="position:relative;height:45vh;min-height:240px"><button class="big" data-act="chase" style="position:absolute;width:45%;margin:0;left:${x * .55}%;top:${y * .75}%">${LAZY[Math.floor(Math.random() * LAZY.length)]}</button></div>
         ${no}`, false);
     },
     () => show(`<h1>Now say it.</h1><div class="card"><p>Type this. No pasting.</p><p class="phrase">${esc(phrase())}</p>
@@ -262,15 +278,13 @@ function renderOverride() {
       <button class="quiet" data-act="nevermind">Never mind, I'll do a task</button>`, false),
     () => {
       document.activeElement.blur();
+      if (!LEVELS[lvl()].flash) return caved();
       show('<div id="flash" style="position:fixed;inset:0;z-index:9"></div>', false);
       const colors = FLASH_COLORS[S.settings.theme] || FLASH_COLORS.pink;
       let i = 0;
       const tick = () => {
         if (i < FLASHES * 2) { $('#flash').style.background = colors[i++ % 2]; return; }
-        clearInterval(timer);
-        S.stats.caves++; S.cavesToday++;
-        S.passUntil = Date.now() + halfTime() * 60000; save();
-        override = null; screen = 'home'; render();
+        clearInterval(timer); caved();
       };
       timer = setInterval(tick, FLASH_MS); tick();
     },
@@ -303,15 +317,21 @@ function finish(id) {
   const t = S.tasks.find(x => x.id === id);
   if (!confirm(`Did you really do "${t.name}"?`)) return;
   override = null;
-  t.doneOn = today(); S.progress++; S.earned = Math.max(S.earned || 0, Object.keys(KINDS).indexOf(kindOf(t)));
-  S.stats.done++; S.stats.mins += t.mins;
+  const kind = kindOf(t), c = S.settings;
+  t.doneOn = today(); S.stats.done++; S.stats.mins += t.mins;
   if (S.stats.lastDone !== today()) {
     S.stats.streak = S.stats.lastDone === yesterday() ? S.stats.streak + 1 : 1;
     S.stats.lastDone = today();
   }
-  save(); boom(); screen = 'home'; nag = ''; render();
-  const line = pick(PROUD); say(line);
-  if (canUnlock()) $('h1').textContent = line;
+  let gained = true;
+  if (kind === 'fun') { S.points += c.funPts; S.bank += c.fun; }
+  else {
+    S.points += Math.floor(t.mins / c.per);
+    S.progress++; S.earned = Math.max(S.earned || 0, Object.keys(KINDS).indexOf(kind));
+    gained = !todo().length || (c.need !== 'all' && S.progress >= c.need);
+    if (gained) { S.bank += scrollMins(); S.progress = 0; S.earned = 0; }
+  }
+  save(); nag = ''; screen = 'home'; render(); celebrate(kind, gained); say(pick(PROUD));
 }
 function setSetting(k, v) {
   const s = S.settings;
@@ -432,3 +452,29 @@ paint();
 arrive();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+
+// ---------- rewards and time bank ----------
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const d = b.dataset;
+  if (d.go) offer = false;
+  if (d.use === 'show') { offer = true; render(); }
+  else if (d.use && S.bank) {
+    S.passUntil = Math.max(Date.now(), S.passUntil) + S.bank * 60000; S.bank = 0; offer = false; save(); render();
+    location.href = unlockUrl(d.use);
+  }
+  if (d.addrw) {
+    const name = $('#rname').value.trim(), cost = Math.round(Number($('#rcost').value));
+    if (name && cost > 0) { S.rewards.push({ id: String(Date.now()), name, cost }); save(); render(); }
+  }
+  const r = S.rewards.find(x => x.id === (d.buy || d.drop));
+  if (r && confirm(d.buy ? `Spend ${r.cost} points on "${r.name}"?` : `Delete "${r.name}"?`)) {
+    if (d.buy) S.points -= r.cost; else S.rewards = S.rewards.filter(x => x !== r);
+    save(); render();
+  }
+});
+document.addEventListener('change', e => {
+  const k = e.target.dataset.num; if (!k) return;
+  S.settings[k] = Math.max(1, Math.round(Number(e.target.value)) || 1); save(); render();
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden && offer) { offer = false; if (!override) render(); } });

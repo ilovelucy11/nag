@@ -131,3 +131,17 @@ main { padding-top: calc(env(safe-area-inset-top) + 72px); padding-bottom: calc(
 h3 { font-size: 15px; color: #B00020; margin: 10px 0 6px; }
 h3:first-child { margin-top: 0; }
 .loud { font-weight: 900; -webkit-text-stroke: 1.5px currentColor; }
+
+#tabs svg { width: 24px; height: 24px; display: block; margin: auto; }
+.bank { display: flex; justify-content: space-between; align-items: center; height: 9vh; min-height: 56px; margin-bottom: 14px; padding: 0 16px; border: 1px solid #fff; border-radius: 10px; color: #fff; text-align: center; font-size: 13px; }
+.bank b { display: block; font-size: 24px; }
+.bank button { color: #fff; }
+.score { font-size: 48px; }
+table { width: 100%; border-collapse: collapse; text-align: left; }
+th, td { padding: 8px 4px; border-bottom: 1px solid var(--line); }
+td button { min-width: 36px; min-height: 36px; text-decoration: underline; }
+.pop-up { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(0,0,0,.5); overflow: hidden; }
+.pop-up > div { position: relative; z-index: 1; width: 82%; max-width: 360px; padding: 26px; background: #fff; border-radius: 30px; text-align: center; }
+.pop-up h2 { font-size: 36px; color: #0A1F5C; }
+.pop-up > i { position: absolute; top: -20px; width: 9px; height: 14px; z-index: 2; pointer-events: none; animation: rain 1.5s linear forwards; }
+@keyframes rain { to { transform: translateY(110vh) rotate(500deg); } }
