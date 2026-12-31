@@ -12,7 +12,7 @@ const HOLD_SECONDS = 10;
 const KEY = 'nag-v1';
 const fresh = () => ({
   tasks: [],                               // {id, name, mins, daily, doneOn}
-  settings: { need: 1, scroll: 10, level: 'mom', sound: true },
+  settings: { need: 1, scroll: 10, level: 'mom', sound: true, theme: 'pink' },
   pending: null,                           // easier settings waiting for tomorrow: {need?, scroll?, from}
   day: today(), visits: 0, cavesToday: 0,
   progress: 0,                             // tasks finished since the last unlock
@@ -97,13 +97,18 @@ function shake() {
 }
 function boom() {
   const box = $('#sparkles'); box.classList.add('boom');
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 14; i++) {
     const p = document.createElement('i'); p.className = 'pop';
-    p.textContent = '✨💖✦💜'.match(/./gu)[i % 4];
-    p.style.cssText = `left:50%;top:45%;font-size:${14 + Math.random() * 22}px;--x:${(Math.random() - .5) * 110}vw;--y:${(Math.random() - .5) * 100}vh`;
+    p.textContent = '■';
+    p.style.cssText = `left:50%;top:45%;font-size:${8 + Math.random() * 8}px;--x:${(Math.random() - .5) * 110}vw;--y:${(Math.random() - .5) * 100}vh`;
     box.append(p);
   }
   setTimeout(() => { box.classList.remove('boom'); box.querySelectorAll('.pop').forEach(p => p.remove()); }, 1400);
+}
+
+function paint() {                        // color mode
+  document.documentElement.dataset.theme = S.settings.theme;
+  $('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
 }
 
 // ---------- screens ----------
@@ -128,11 +133,11 @@ function renderHome() {
   if (!S.tasks.length) {
     return show(`<h1>An empty list? Suspicious.</h1>
       <p class="light">Tell me what you're avoiding and I'll take it from there.</p>
-      <button class="big" data-go="list">Add my to-dos ✨</button>
+      <button class="big" data-go="list">Add my to-dos</button>
       <button class="quiet" data-go="setup">First time? Set up your iPhone</button>`);
   }
   if (canUnlock()) {
-    return show(`<h1>✨ ${esc(todo().length ? 'You earned it' : 'Everything is DONE?!')} ✨</h1>
+    return show(`<h1>${esc(todo().length ? 'You earned it' : 'Everything is DONE?!')}</h1>
       <p class="light">${S.settings.scroll} minutes, starting when you tap. Where to?</p>
       ${APPS.map(a => `<button class="big" data-unlock="${a}">${a}</button>`).join('')}
       <button class="quiet" data-go="list">Actually, I'll keep going</button>`);
@@ -162,7 +167,7 @@ function renderDoing() {
   show(`<h1>${esc(t.name)}</h1>
     <div class="ring"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50"/><circle class="fill" cx="60" cy="60" r="50" stroke-dasharray="${C}"/></svg><span id="left"></span></div>
     <p class="light" id="msg" role="status">Phone down. I'll keep the time.</p>
-    <button class="big" data-act="done">Done ✨</button>
+    <button class="big" data-act="done"><span class="bubble"></span> Check it off</button>
     <button class="quiet" data-act="giveup">Give up</button>`, false);
   const tick = () => {
     const gone = (Date.now() - S.active.start) / 1000, left = Math.max(0, total - gone);
@@ -203,6 +208,7 @@ function renderSettings() {
   const custom = ![5, 10, 15].includes(s.scroll);
   const waiting = [p.need !== undefined && `Tasks per unlock: ${p.need}`, p.scroll !== undefined && `Scroll time: ${p.scroll} min`].filter(Boolean);
   show(`<h1>Settings</h1><div class="card">
+    <label class="row"><span>Colors</span><select data-set="theme">${opts([['pink', 'Pink and purple'], ['wine', 'Dark red and gold'], ['navy', 'Navy and red'], ['mono', 'Black and white']], s.theme)}</select></label>
     <label class="row"><span>Tasks per unlock</span><select data-set="need">${opts([[1, '1'], [2, '2'], [3, '3'], ['all', 'All of them']], s.need)}</select></label>
     <label class="row"><span>Scroll time</span><select data-set="scroll">${opts([[5, '5 min'], [10, '10 min'], [15, '15 min'], ...(custom ? [[s.scroll, s.scroll + ' min']] : []), ['custom', 'Custom…']], s.scroll)}</select></label>
     <label class="row"><span>Nag level</span><select data-set="level">${opts([['sweet', 'Sweet'], ['mom', 'Mom'], ['unhinged', 'Unhinged']], s.level)}</select></label>
@@ -312,6 +318,7 @@ function finish() {
 }
 function setSetting(k, v) {
   const s = S.settings;
+  if (k === 'theme') { s.theme = v; save(); paint(); return render(); }
   if (k === 'level' || k === 'sound') { s[k] = v; if (k === 'level') nag = ''; save(); return render(); }
   if (k === 'scroll' && v === 'custom') v = prompt('How many minutes of scrolling? (1 to 60)');
   if (v !== 'all') { v = Math.round(Number(v)); if (!(v >= 1 && v <= 60)) return render(); }
@@ -417,11 +424,7 @@ document.addEventListener('visibilitychange', () => {
   } else arrive();                         // an override timer starts over here
 });
 
-for (let i = 0; i < 16; i++) {
-  const s = document.createElement('i'); s.textContent = '✦✧⋆'[i % 3];
-  s.style.cssText = `left:${Math.random() * 100}%;font-size:${10 + Math.random() * 20}px;animation-duration:${9 + Math.random() * 12}s;animation-delay:-${Math.random() * 20}s`;
-  $('#sparkles').append(s);
-}
+paint();
 arrive();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
