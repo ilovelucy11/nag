@@ -3,10 +3,11 @@
   --btn: #7B2FF7; --btn-text: #fff;   /* main buttons */
   --ink: #2A0A4A; --accent: #B3126B;  /* text on cards */
   --line: #E3B7D6; --bar: #2A0A4A;
+  --card: #fff;                       /* the white boxes */
   --round: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 :root[data-theme="wine"] { --bg: #5A0A14; --bg2: #35060C; --btn: #D4A62A; --btn-text: #2B0408; --ink: #2B0408; --accent: #7A0E1C; --line: #D9C48A; --bar: #22040A; }
-:root[data-theme="navy"] { --bg: #132A57; --bg2: #0A1733; --btn: #B3132B; --btn-text: #fff; --ink: #0A1733; --accent: #A01025; --line: #C3CBDD; --bar: #060E22; }
+:root[data-theme="navy"] { --bg: #132A57; --bg2: #0A1733; --btn: #B3132B; --btn-text: #fff; --ink: #A01025; --accent: #A01025; --line: #C3CBDD; --bar: #060E22; }
 :root[data-theme="mono"] { --bg: #222; --bg2: #000; --btn: #000; --btn-text: #fff; --ink: #000; --accent: #000; --line: #BBB; --bar: #000; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; min-height: 100%; }
